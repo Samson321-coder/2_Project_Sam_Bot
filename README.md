@@ -39,6 +39,7 @@ app_port: 7860
 - **Broadcast** (`/broadcast`) — send a message to all registered users
 - **Delete listings** directly from the listing view
 - **Channel auto-posting** — approved listings are automatically posted to the Telegram channel
+- **Channel comments** — each posted listing includes a direct Comments button; the channel must have a linked discussion group
 
 ### General
 - **Optional channel subscription gate** — can enforce channel subscription before bot usage or allow direct access (configurable via `REQUIRE_CHANNEL_SUBSCRIPTION`, default: `false`)
@@ -96,7 +97,7 @@ app_port: 7860
 | `DB_ENGINE` | ❌ | Auto | `sqlite` or `postgres` |
 | `DATABASE_URL` | ❌ | — | PostgreSQL connection string |
 | `SQLITE_PATH` | ❌ | `rental_bot.db` | Path to SQLite database file |
-| `CHANNEL_ID` | ❌ | — | Telegram channel ID/username for auto-posting (e.g., `@sam_bot_mereja`) |
+| `CHANNEL_ID` | ❌ | — | Telegram channel ID/username for auto-posting (e.g., `@sam_bot_mereja`). Link a discussion group to the channel to enable comments on posts. |
 | `SUBSCRIPTION_CHANNEL` | ❌ | `sam_bot_mereja` | Channel username (without `@`) for subscription check if enabled |
 | `REQUIRE_CHANNEL_SUBSCRIPTION` | ❌ | `false` | Whether users must be subscribed to `SUBSCRIPTION_CHANNEL` to access the bot (`true` / `false`) |
 | `PERSISTENCE_PATH` | ❌ | `bot_data.pickle` | Path for conversation persistence file |

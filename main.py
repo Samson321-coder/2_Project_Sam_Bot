@@ -1457,6 +1457,45 @@ async def _build_gallery_web_app_url(context, photo_ids):
     return f"{mini_app_url}{separator}photos={quote(joined_photos)}"
 
 
+async def _build_channel_post_url(context, channel_id, message_id):
+    """Build a Telegram permalink to a channel post, using its public or private form."""
+    channel_reference = str(channel_id)
+    if channel_reference.startswith("@"):
+        username = channel_reference[1:]
+    elif channel_reference.lstrip("-").isdigit():
+        username = None
+        get_chat = getattr(context.bot, "get_chat", None)
+        if get_chat:
+            try:
+                chat = await get_chat(channel_id)
+                username = getattr(chat, "username", None)
+            except Exception as e:
+                logger.warning(f"Failed to resolve channel username for {channel_id}: {e}")
+
+        if username:
+            return f"https://t.me/{username}/{message_id}"
+        if channel_reference.startswith("-100"):
+            return f"https://t.me/c/{channel_reference[4:]}/{message_id}"
+        username = SUBSCRIPTION_CHANNEL.lstrip("@")
+    else:
+        username = channel_reference
+
+    return f"https://t.me/{username}/{message_id}"
+
+
+async def _add_channel_comments_button(context, channel_id, message_id, reply_markup):
+    post_url = await _build_channel_post_url(context, channel_id, message_id)
+    keyboard = [list(row) for row in reply_markup.inline_keyboard]
+    keyboard.append([
+        InlineKeyboardButton(strings.CHANNEL_COMMENTS_BTN, url=post_url)
+    ])
+    await context.bot.edit_message_reply_markup(
+        chat_id=channel_id,
+        message_id=message_id,
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+
+
 def _is_public_gallery_url(url):
     """Return True when a gallery URL is reachable by Telegram inline keyboard buttons."""
     if not url:
@@ -1474,7 +1513,7 @@ def _is_public_gallery_url(url):
 
 
 async def post_listing_to_channel(context, listing, listing_type_val, property_purpose_val, channel_id=None):
-    """Post a single main listing to the channel with a gallery button for additional photos."""
+    """Post a listing with its gallery and channel-comments buttons."""
     channel_id = channel_id or CHANNEL_ID
     if not channel_id:
         return
@@ -1485,13 +1524,18 @@ async def post_listing_to_channel(context, listing, listing_type_val, property_p
     elif isinstance(listing, (list, tuple)) and listing:
         listing_id = listing[0]
 
-    if listing_id is not None and database.is_listing_channel_notified(listing_id):
+    already_notified = listing_id is not None and database.is_listing_channel_notified(listing_id)
+    channel_message_id = database.get_channel_message_id(listing_id) if listing_id is not None else None
+    if already_notified and not channel_message_id:
         logger.info(f"Skipping duplicate channel post for listing {listing_id}")
         return
-
     if listing_id is not None:
         persisted_listing = database.get_listing_by_id(listing_id)
-        if persisted_listing is not None and not database.reserve_listing_channel_notification(listing_id):
+        if (
+            persisted_listing is not None
+            and not already_notified
+            and not database.reserve_listing_channel_notification(listing_id)
+        ):
             logger.info(f"Another channel post is already being processed for listing {listing_id}")
             return
 
@@ -1534,48 +1578,65 @@ async def post_listing_to_channel(context, listing, listing_type_val, property_p
                 keyboard_buttons = [[InlineKeyboardButton("ወደ ቦቱ ይግቡ", url=bot_link)]]
 
             channel_reply_markup = InlineKeyboardMarkup(keyboard_buttons)
-            sent_msg = await context.bot.send_photo(
-                chat_id=channel_id,
-                photo=photo_ids[0],
-                caption=caption,
-                parse_mode='HTML',
-                reply_markup=channel_reply_markup,
-            )
-            if listing_id is not None:
-                database.set_channel_message_id(listing_id, sent_msg.message_id)
+            if channel_message_id:
+                sent_msg = None
+            else:
+                sent_msg = await context.bot.send_photo(
+                    chat_id=channel_id,
+                    photo=photo_ids[0],
+                    caption=caption,
+                    parse_mode='HTML',
+                    reply_markup=channel_reply_markup,
+                )
         else:
             keyboard_buttons = [[InlineKeyboardButton("ወደ ቦቱ ይግቡ", url=bot_link)]]
             channel_reply_markup = InlineKeyboardMarkup(keyboard_buttons)
-            sent_msg = await context.bot.send_message(chat_id=channel_id, text=text + view_text, parse_mode='HTML', reply_markup=channel_reply_markup)
+            if channel_message_id:
+                sent_msg = None
+            else:
+                sent_msg = await context.bot.send_message(
+                    chat_id=channel_id,
+                    text=text + view_text,
+                    parse_mode='HTML',
+                    reply_markup=channel_reply_markup,
+                )
+
+        if sent_msg is not None:
+            channel_message_id = sent_msg.message_id
             if listing_id is not None:
-                database.set_channel_message_id(listing_id, sent_msg.message_id)
+                database.set_channel_message_id(listing_id, channel_message_id)
+
+        await _add_channel_comments_button(
+            context, channel_id, channel_message_id, channel_reply_markup
+        )
 
         if listing_id is not None:
-            database.mark_listing_channel_notified(listing_id)
+            if not already_notified:
+                database.mark_listing_channel_notified(listing_id)
     except Exception as e:
-        if listing_id is not None:
+        if listing_id is not None and not already_notified:
             database.clear_listing_channel_notification(listing_id)
         logger.exception(f"Failed to post listing {listing[0]} to channel {channel_id}: {e}")
         raise
 
 
 async def post_looking_for_listing_to_channel(context, listing, property_purpose_val, channel_id=None):
-    """Post a looking-for listing and persist its channel message ID."""
+    """Post a looking-for listing with a direct channel-comments button."""
     channel_id = channel_id or CHANNEL_ID
     if not channel_id:
         return
 
     listing_id = listing[0]
-    if database.is_listing_channel_notified(listing_id):
+    already_notified = database.is_listing_channel_notified(listing_id)
+    channel_message_id = database.get_channel_message_id(listing_id)
+    if already_notified and not channel_message_id:
         logger.info(f"Skipping duplicate looking-for channel post for listing {listing_id}")
         return
-    if not database.reserve_listing_channel_notification(listing_id):
+    if not already_notified and not database.reserve_listing_channel_notification(listing_id):
         logger.info(f"Another looking-for channel post is already being processed for listing {listing_id}")
         return
 
     try:
-        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-
         purpose_am = {"buy": "ግዢ", "rent": "ኪራይ", "service": "አገልግሎት"}.get(property_purpose_val or "", "ያልተገለጸ")
         loc = listing[3] or ""
         city_part, neigh_part = loc.split(" - ", 1) if " - " in loc else (loc, "ያልተገለጸ")
@@ -1597,16 +1658,24 @@ async def post_looking_for_listing_to_channel(context, listing, property_purpose
         reply_markup = InlineKeyboardMarkup([
             [InlineKeyboardButton("ወደ ቦቱ ይግቡ", url=bot_link)]
         ])
-        sent_msg = await context.bot.send_message(
-            chat_id=channel_id,
-            text=post_text,
-            parse_mode='HTML',
-            reply_markup=reply_markup,
+        if not channel_message_id:
+            sent_msg = await context.bot.send_message(
+                chat_id=channel_id,
+                text=post_text,
+                parse_mode='HTML',
+                reply_markup=reply_markup,
+            )
+            channel_message_id = sent_msg.message_id
+            database.set_channel_message_id(listing_id, channel_message_id)
+
+        await _add_channel_comments_button(
+            context, channel_id, channel_message_id, reply_markup
         )
-        database.set_channel_message_id(listing_id, sent_msg.message_id)
-        database.mark_listing_channel_notified(listing_id)
+        if not already_notified:
+            database.mark_listing_channel_notified(listing_id)
     except Exception:
-        database.clear_listing_channel_notification(listing_id)
+        if not already_notified:
+            database.clear_listing_channel_notification(listing_id)
         logger.exception(f"Failed to post looking_for listing {listing_id} to channel {channel_id}")
         raise
 
