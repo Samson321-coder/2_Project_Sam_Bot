@@ -1312,7 +1312,7 @@ class EnhancementTests(unittest.TestCase):
             markup = bot.edit_message_reply_markup.await_args.kwargs["reply_markup"]
             self.assertEqual(
                 markup.inline_keyboard[-1][0].url,
-                "https://t.me/market_channel/42?thread=987",
+                "https://t.me/market_channel/42?comment=987",
             )
 
         asyncio.run(run_test())

@@ -1485,7 +1485,7 @@ async def _build_channel_post_url(context, channel_id, message_id):
 
     thread_message_id = database.get_channel_discussion_thread(message_id)
     if thread_message_id:
-        post_url += f"?thread={thread_message_id}"
+        post_url += f"?comment={thread_message_id}"
     return post_url
 
 
