@@ -429,9 +429,49 @@ class EnhancementTests(unittest.TestCase):
                 await main.post_listing_to_channel(context, listing, "property", "sell", channel_id="channel")
 
             bot.send_message.assert_awaited_once()
-            bot.edit_message_reply_markup.assert_not_awaited()
-            markup = bot.send_message.await_args.kwargs["reply_markup"]
-            self.assertEqual(len(markup.inline_keyboard), 1)
+            markup = bot.edit_message_reply_markup.await_args.kwargs["reply_markup"]
+            comments_button = markup.inline_keyboard[-1][0]
+            self.assertEqual(comments_button.text, strings.CHANNEL_COMMENTS_BTN)
+            self.assertEqual(comments_button.url, "https://t.me/channel/1")
+            self.assertTrue(database.is_listing_channel_notified(listing_id))
+
+        asyncio.run(run_test())
+
+    def test_post_listing_retries_comments_button_without_duplicate_post(self):
+        async def run_test():
+            listing_id = database.add_listing(
+                100,
+                "Luxury Home",
+                "አዲስ አበባ - ቦሌ",
+                "5000",
+                None,
+                "0911000000",
+                listing_type="property",
+                property_purpose="sell",
+            )
+            listing = database.get_listing_by_id(listing_id)
+            bot = SimpleNamespace(
+                send_photo=AsyncMock(),
+                send_message=AsyncMock(return_value=SimpleNamespace(message_id=77)),
+                edit_message_reply_markup=AsyncMock(side_effect=[
+                    RuntimeError("temporary Telegram API failure"),
+                    None,
+                ]),
+                get_me=AsyncMock(return_value=SimpleNamespace(username="demo_bot")),
+            )
+            context = SimpleNamespace(bot=bot)
+
+            with self.assertRaisesRegex(RuntimeError, "temporary Telegram API failure"):
+                await main.post_listing_to_channel(
+                    context, listing, "property", "sell", channel_id="channel"
+                )
+
+            await main.post_listing_to_channel(
+                context, listing, "property", "sell", channel_id="channel"
+            )
+
+            bot.send_message.assert_awaited_once()
+            self.assertEqual(bot.edit_message_reply_markup.await_count, 2)
             self.assertTrue(database.is_listing_channel_notified(listing_id))
 
         asyncio.run(run_test())
@@ -580,7 +620,9 @@ class EnhancementTests(unittest.TestCase):
             reply_markup = bot.send_photo.call_args[1]["reply_markup"]
             buttons = reply_markup.inline_keyboard
             self.assertEqual(buttons[0][0].url, "https://t.me/demo_bot?start=view_1")
-            bot.edit_message_reply_markup.assert_not_awaited()
+            edited_buttons = bot.edit_message_reply_markup.await_args.kwargs["reply_markup"].inline_keyboard
+            self.assertEqual(edited_buttons[0][0].url, "https://t.me/demo_bot?start=view_1")
+            self.assertEqual(edited_buttons[-1][0].url, "https://t.me/channel/1")
 
         asyncio.run(run_test())
 
@@ -1213,7 +1255,65 @@ class EnhancementTests(unittest.TestCase):
             sent_channel_text = channel_calls[0].kwargs.get("text", "")
             self.assertIn("💰 ዋጋ፦ <b>1,500,000 Birr</b>", sent_channel_text)
             self.assertNotIn("መግለጫ", sent_channel_text)
-            bot.edit_message_reply_markup.assert_not_awaited()
+            comments_markup = bot.edit_message_reply_markup.await_args.kwargs["reply_markup"]
+            self.assertEqual(comments_markup.inline_keyboard[-1][0].url, "https://t.me/c/999999/9876")
+
+        asyncio.run(run_test())
+
+    def test_channel_post_permalink_resolves_public_username(self):
+        async def run_test():
+            bot = SimpleNamespace(
+                get_chat=AsyncMock(return_value=SimpleNamespace(username="market_channel"))
+            )
+            context = SimpleNamespace(bot=bot)
+
+            url = await main._build_channel_post_url(context, "-1001234567890", 42)
+
+            self.assertEqual(url, "https://t.me/market_channel/42")
+            bot.get_chat.assert_awaited_once_with("-1001234567890")
+
+        asyncio.run(run_test())
+
+    def test_discussion_forward_updates_comments_button_to_thread(self):
+        async def run_test():
+            listing_id = database.add_listing(
+                100,
+                "Luxury Home",
+                "አዲስ አበባ - ቦሌ",
+                "5000",
+                None,
+                "0911000000",
+                listing_type="property",
+                property_purpose="sell",
+            )
+            database.set_channel_message_id(listing_id, 42)
+            bot = SimpleNamespace(
+                get_me=AsyncMock(return_value=SimpleNamespace(username="demo_bot")),
+                get_chat=AsyncMock(return_value=SimpleNamespace(username="market_channel")),
+                edit_message_reply_markup=AsyncMock(),
+            )
+            message = SimpleNamespace(
+                is_automatic_forward=True,
+                forward_origin=SimpleNamespace(
+                    type="channel",
+                    chat=SimpleNamespace(id=-1001234567890, username="market_channel"),
+                    message_id=42,
+                ),
+                message_id=987,
+            )
+            update = SimpleNamespace(effective_message=message)
+            context = SimpleNamespace(bot=bot)
+
+            with patch.object(main, "CHANNEL_ID", "-1001234567890"):
+                with self.assertRaises(main.ApplicationHandlerStop):
+                    await main.handle_channel_discussion_forward(update, context)
+
+            self.assertEqual(database.get_channel_discussion_thread(42), 987)
+            markup = bot.edit_message_reply_markup.await_args.kwargs["reply_markup"]
+            self.assertEqual(
+                markup.inline_keyboard[-1][0].url,
+                "https://t.me/market_channel/42?thread=987",
+            )
 
         asyncio.run(run_test())
 

@@ -16,6 +16,7 @@ from telegram.ext import (
     ContextTypes,
     ConversationHandler,
     PicklePersistence,
+    ApplicationHandlerStop,
 )
 
 import strings
@@ -1457,6 +1458,115 @@ async def _build_gallery_web_app_url(context, photo_ids):
     return f"{mini_app_url}{separator}photos={quote(joined_photos)}"
 
 
+async def _build_channel_post_url(context, channel_id, message_id):
+    """Build a Telegram permalink to a channel post, using its public or private form."""
+    channel_reference = str(channel_id)
+    if channel_reference.startswith("@"):
+        post_url = f"https://t.me/{channel_reference[1:]}/{message_id}"
+    elif channel_reference.lstrip("-").isdigit():
+        username = None
+        get_chat = getattr(context.bot, "get_chat", None)
+        if get_chat:
+            try:
+                chat = await get_chat(channel_id)
+                username = getattr(chat, "username", None)
+            except Exception as e:
+                logger.warning(f"Failed to resolve channel username for {channel_id}: {e}")
+
+        if username:
+            post_url = f"https://t.me/{username}/{message_id}"
+        elif channel_reference.startswith("-100"):
+            post_url = f"https://t.me/c/{channel_reference[4:]}/{message_id}"
+        else:
+            username = SUBSCRIPTION_CHANNEL.lstrip("@")
+            post_url = f"https://t.me/{username}/{message_id}"
+    else:
+        post_url = f"https://t.me/{channel_reference}/{message_id}"
+
+    thread_message_id = database.get_channel_discussion_thread(message_id)
+    if thread_message_id:
+        post_url += f"?thread={thread_message_id}"
+    return post_url
+
+
+async def _add_channel_comments_button(context, channel_id, message_id, reply_markup):
+    post_url = await _build_channel_post_url(context, channel_id, message_id)
+    keyboard = [list(row) for row in reply_markup.inline_keyboard]
+    keyboard.append([
+        InlineKeyboardButton(strings.CHANNEL_COMMENTS_BTN, url=post_url)
+    ])
+    await context.bot.edit_message_reply_markup(
+        chat_id=channel_id,
+        message_id=message_id,
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+
+
+def _is_configured_channel(chat):
+    if not CHANNEL_ID:
+        return False
+
+    channel_reference = str(CHANNEL_ID)
+    if channel_reference.lstrip("-").isdigit():
+        return getattr(chat, "id", None) == int(channel_reference)
+
+    username = channel_reference.lstrip("@").lower()
+    return (getattr(chat, "username", None) or "").lower() == username
+
+
+async def _refresh_channel_comments_button(context, listing, channel_id, message_id):
+    bot_username = (await context.bot.get_me()).username
+    bot_link = f"https://t.me/{bot_username}"
+
+    if get_listing_type_from_row(listing) == "looking_for":
+        keyboard_buttons = [[InlineKeyboardButton("ወደ ቦቱ ይግቡ", url=bot_link)]]
+    else:
+        photo_ids = listing[5].split(",") if listing[5] else []
+        if len(photo_ids) > 1:
+            deep_link_url = f"https://t.me/{bot_username}?start=view_{listing[0]}"
+            keyboard_buttons = [
+                [InlineKeyboardButton(
+                    f"📸 ሁሉንም ፎቶዎች ይመልከቱ (+{len(photo_ids) - 1})",
+                    url=deep_link_url,
+                )],
+                [InlineKeyboardButton("ወደ ቦቱ ይግቡ", url=bot_link)],
+            ]
+        else:
+            keyboard_buttons = [[InlineKeyboardButton("ወደ ቦቱ ይግቡ", url=bot_link)]]
+
+    await _add_channel_comments_button(
+        context,
+        channel_id,
+        message_id,
+        InlineKeyboardMarkup(keyboard_buttons),
+    )
+
+
+async def handle_channel_discussion_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message or not getattr(message, "is_automatic_forward", False):
+        return
+
+    origin = getattr(message, "forward_origin", None)
+    source_chat = getattr(origin, "chat", None)
+    if (
+        getattr(origin, "type", None) == "channel"
+        and source_chat
+        and _is_configured_channel(source_chat)
+    ):
+        channel_message_id = origin.message_id
+        thread_message_id = message.message_id
+        database.set_channel_discussion_thread(channel_message_id, thread_message_id)
+
+        listing = database.get_listing_by_channel_message_id(channel_message_id)
+        if listing:
+            await _refresh_channel_comments_button(
+                context, listing, CHANNEL_ID, channel_message_id
+            )
+
+    raise ApplicationHandlerStop
+
+
 def _is_public_gallery_url(url):
     """Return True when a gallery URL is reachable by Telegram inline keyboard buttons."""
     if not url:
@@ -1474,7 +1584,7 @@ def _is_public_gallery_url(url):
 
 
 async def post_listing_to_channel(context, listing, listing_type_val, property_purpose_val, channel_id=None):
-    """Post a listing with its gallery buttons."""
+    """Post a listing with its gallery and channel-comments buttons."""
     channel_id = channel_id or CHANNEL_ID
     if not channel_id:
         return
@@ -1567,6 +1677,10 @@ async def post_listing_to_channel(context, listing, listing_type_val, property_p
             if listing_id is not None:
                 database.set_channel_message_id(listing_id, channel_message_id)
 
+        await _add_channel_comments_button(
+            context, channel_id, channel_message_id, channel_reply_markup
+        )
+
         if listing_id is not None:
             if not already_notified:
                 database.mark_listing_channel_notified(listing_id)
@@ -1578,7 +1692,7 @@ async def post_listing_to_channel(context, listing, listing_type_val, property_p
 
 
 async def post_looking_for_listing_to_channel(context, listing, property_purpose_val, channel_id=None):
-    """Post a looking-for listing to the channel."""
+    """Post a looking-for listing with a direct channel-comments button."""
     channel_id = channel_id or CHANNEL_ID
     if not channel_id:
         return
@@ -1625,6 +1739,9 @@ async def post_looking_for_listing_to_channel(context, listing, property_purpose
             channel_message_id = sent_msg.message_id
             database.set_channel_message_id(listing_id, channel_message_id)
 
+        await _add_channel_comments_button(
+            context, channel_id, channel_message_id, reply_markup
+        )
         if not already_notified:
             database.mark_listing_channel_notified(listing_id)
     except Exception:
@@ -2320,6 +2437,10 @@ def main():
         per_message=False,
     )
 
+    application.add_handler(
+        MessageHandler(filters.ALL, handle_channel_discussion_forward),
+        group=-1,
+    )
     application.add_handler(conv_handler)
     application.add_handler(CallbackQueryHandler(handle_callback), group=1)
     application.add_handler(CommandHandler("admin", admin_stats))

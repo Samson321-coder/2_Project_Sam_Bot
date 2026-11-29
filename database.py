@@ -181,6 +181,13 @@ def init_db():
         description TEXT
     )
     ''', commit=True)
+
+    execute_query('''
+    CREATE TABLE IF NOT EXISTS channel_discussion_threads (
+        channel_message_id BIGINT PRIMARY KEY,
+        thread_message_id BIGINT NOT NULL
+    )
+    ''', commit=True)
     
     # Migration handling
     if is_postgres:
@@ -543,6 +550,34 @@ def get_channel_message_id(listing_id):
     """Retrieve the stored channel message ID for a listing."""
     result = execute_query('SELECT channel_message_id FROM listings WHERE id = %s', (listing_id,), fetchone=True)
     return result[0] if result and result[0] else None
+
+def get_listing_by_channel_message_id(message_id):
+    """Retrieve a listing associated with a channel post."""
+    return execute_query(
+        'SELECT * FROM listings WHERE channel_message_id = %s LIMIT 1',
+        (message_id,),
+        fetchone=True,
+    )
+
+def set_channel_discussion_thread(channel_message_id, thread_message_id):
+    """Persist the linked discussion group's thread root for a channel post."""
+    execute_query(
+        '''INSERT INTO channel_discussion_threads (channel_message_id, thread_message_id)
+           VALUES (%s, %s)
+           ON CONFLICT (channel_message_id)
+           DO UPDATE SET thread_message_id = EXCLUDED.thread_message_id''',
+        (channel_message_id, thread_message_id),
+        commit=True,
+    )
+
+def get_channel_discussion_thread(channel_message_id):
+    """Return the linked discussion group's thread root for a channel post."""
+    result = execute_query(
+        'SELECT thread_message_id FROM channel_discussion_threads WHERE channel_message_id = %s',
+        (channel_message_id,),
+        fetchone=True,
+    )
+    return result[0] if result else None
 
 def get_all_users():
     return execute_query('SELECT telegram_id, username, role FROM users', fetchall=True)
