@@ -26,7 +26,6 @@ SUBSCRIBED_OK = "✅ እናመሰግናለን! አሁን ቦቱን መጠቀም 
 # ── Non-Mandatory Channel Nudges ─────────────────────────────────────────────
 CHANNEL_BTN = "📢 ቻናላችን"
 CHANNEL_JOIN_BTN = "📢 ቻናላችንን ይቀላቀሉ"
-CHANNEL_COMMENTS_BTN = "💬 Comments"
 CHANNEL_INFO_MSG = (
     "📢 <b>የሳም ቦት መረጃ የቴሌግራም ቻናል</b>\n\n"
     "በቻናላችን ላይ አዳዲስ ቤቶች፣ መኪናዎች፣ እቃዎች እና የተለያዩ አገልግሎቶች በየዕለቱ ይለጠፋሉ!\n"

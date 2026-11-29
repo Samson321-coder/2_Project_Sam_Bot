@@ -1457,45 +1457,6 @@ async def _build_gallery_web_app_url(context, photo_ids):
     return f"{mini_app_url}{separator}photos={quote(joined_photos)}"
 
 
-async def _build_channel_post_url(context, channel_id, message_id):
-    """Build a Telegram permalink to a channel post, using its public or private form."""
-    channel_reference = str(channel_id)
-    if channel_reference.startswith("@"):
-        username = channel_reference[1:]
-    elif channel_reference.lstrip("-").isdigit():
-        username = None
-        get_chat = getattr(context.bot, "get_chat", None)
-        if get_chat:
-            try:
-                chat = await get_chat(channel_id)
-                username = getattr(chat, "username", None)
-            except Exception as e:
-                logger.warning(f"Failed to resolve channel username for {channel_id}: {e}")
-
-        if username:
-            return f"https://t.me/{username}/{message_id}"
-        if channel_reference.startswith("-100"):
-            return f"https://t.me/c/{channel_reference[4:]}/{message_id}"
-        username = SUBSCRIPTION_CHANNEL.lstrip("@")
-    else:
-        username = channel_reference
-
-    return f"https://t.me/{username}/{message_id}"
-
-
-async def _add_channel_comments_button(context, channel_id, message_id, reply_markup):
-    post_url = await _build_channel_post_url(context, channel_id, message_id)
-    keyboard = [list(row) for row in reply_markup.inline_keyboard]
-    keyboard.append([
-        InlineKeyboardButton(strings.CHANNEL_COMMENTS_BTN, url=post_url)
-    ])
-    await context.bot.edit_message_reply_markup(
-        chat_id=channel_id,
-        message_id=message_id,
-        reply_markup=InlineKeyboardMarkup(keyboard),
-    )
-
-
 def _is_public_gallery_url(url):
     """Return True when a gallery URL is reachable by Telegram inline keyboard buttons."""
     if not url:
@@ -1513,7 +1474,7 @@ def _is_public_gallery_url(url):
 
 
 async def post_listing_to_channel(context, listing, listing_type_val, property_purpose_val, channel_id=None):
-    """Post a listing with its gallery and channel-comments buttons."""
+    """Post a listing with its gallery buttons."""
     channel_id = channel_id or CHANNEL_ID
     if not channel_id:
         return
@@ -1606,10 +1567,6 @@ async def post_listing_to_channel(context, listing, listing_type_val, property_p
             if listing_id is not None:
                 database.set_channel_message_id(listing_id, channel_message_id)
 
-        await _add_channel_comments_button(
-            context, channel_id, channel_message_id, channel_reply_markup
-        )
-
         if listing_id is not None:
             if not already_notified:
                 database.mark_listing_channel_notified(listing_id)
@@ -1621,7 +1578,7 @@ async def post_listing_to_channel(context, listing, listing_type_val, property_p
 
 
 async def post_looking_for_listing_to_channel(context, listing, property_purpose_val, channel_id=None):
-    """Post a looking-for listing with a direct channel-comments button."""
+    """Post a looking-for listing to the channel."""
     channel_id = channel_id or CHANNEL_ID
     if not channel_id:
         return
@@ -1668,9 +1625,6 @@ async def post_looking_for_listing_to_channel(context, listing, property_purpose
             channel_message_id = sent_msg.message_id
             database.set_channel_message_id(listing_id, channel_message_id)
 
-        await _add_channel_comments_button(
-            context, channel_id, channel_message_id, reply_markup
-        )
         if not already_notified:
             database.mark_listing_channel_notified(listing_id)
     except Exception:
