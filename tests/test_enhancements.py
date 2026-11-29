@@ -1274,6 +1274,24 @@ class EnhancementTests(unittest.TestCase):
 
         asyncio.run(run_test())
 
+    def test_discussion_thread_link_uses_private_group_permalink(self):
+        async def run_test():
+            database.set_channel_discussion_thread(
+                42, -1009876543210, None, 987
+            )
+            context = SimpleNamespace(bot=SimpleNamespace())
+
+            url = await main._build_channel_post_url(
+                context, "-1001234567890", 42
+            )
+
+            self.assertEqual(
+                url,
+                "https://t.me/c/9876543210/987?thread=987",
+            )
+
+        asyncio.run(run_test())
+
     def test_discussion_forward_updates_comments_button_to_thread(self):
         async def run_test():
             listing_id = database.add_listing(
@@ -1299,6 +1317,7 @@ class EnhancementTests(unittest.TestCase):
                     chat=SimpleNamespace(id=-1001234567890, username="market_channel"),
                     message_id=42,
                 ),
+                chat=SimpleNamespace(id=-1009876543210, username="discussion_group"),
                 message_id=987,
             )
             update = SimpleNamespace(effective_message=message)
@@ -1308,11 +1327,14 @@ class EnhancementTests(unittest.TestCase):
                 with self.assertRaises(main.ApplicationHandlerStop):
                     await main.handle_channel_discussion_forward(update, context)
 
-            self.assertEqual(database.get_channel_discussion_thread(42), 987)
+            self.assertEqual(
+                database.get_channel_discussion_thread(42),
+                (-1009876543210, "discussion_group", 987),
+            )
             markup = bot.edit_message_reply_markup.await_args.kwargs["reply_markup"]
             self.assertEqual(
                 markup.inline_keyboard[-1][0].url,
-                "https://t.me/market_channel/42?comment=987",
+                "https://t.me/discussion_group/987?thread=987",
             )
 
         asyncio.run(run_test())

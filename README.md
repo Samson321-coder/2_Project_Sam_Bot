@@ -39,7 +39,7 @@ app_port: 7860
 - **Broadcast** (`/broadcast`) — send a message to all registered users
 - **Delete listings** directly from the listing view
 - **Channel auto-posting** — approved listings are automatically posted to the Telegram channel
-- **Channel comments** — each posted listing includes a direct Comments button; link a discussion group to the channel and add the bot as an administrator in that group so it can resolve each post's comment thread
+- **Channel comments** — each posted listing includes a Comments link to its discussion thread; link a discussion group to the channel and add the bot as an administrator in that group
 
 ### General
 - **Optional channel subscription gate** — can enforce channel subscription before bot usage or allow direct access (configurable via `REQUIRE_CHANNEL_SUBSCRIPTION`, default: `false`)

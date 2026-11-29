@@ -1460,6 +1460,16 @@ async def _build_gallery_web_app_url(context, photo_ids):
 
 async def _build_channel_post_url(context, channel_id, message_id):
     """Build a Telegram permalink to a channel post, using its public or private form."""
+    discussion_thread = database.get_channel_discussion_thread(message_id)
+    if discussion_thread:
+        discussion_chat_id, discussion_username, thread_message_id = discussion_thread
+        if discussion_username:
+            return f"https://t.me/{discussion_username}/{thread_message_id}?thread={thread_message_id}"
+        discussion_chat_reference = str(discussion_chat_id)
+        if discussion_chat_reference.startswith("-100"):
+            discussion_chat = discussion_chat_reference[4:]
+            return f"https://t.me/c/{discussion_chat}/{thread_message_id}?thread={thread_message_id}"
+
     channel_reference = str(channel_id)
     if channel_reference.startswith("@"):
         post_url = f"https://t.me/{channel_reference[1:]}/{message_id}"
@@ -1483,9 +1493,6 @@ async def _build_channel_post_url(context, channel_id, message_id):
     else:
         post_url = f"https://t.me/{channel_reference}/{message_id}"
 
-    thread_message_id = database.get_channel_discussion_thread(message_id)
-    if thread_message_id:
-        post_url += f"?comment={thread_message_id}"
     return post_url
 
 
@@ -1556,7 +1563,13 @@ async def handle_channel_discussion_forward(update: Update, context: ContextType
     ):
         channel_message_id = origin.message_id
         thread_message_id = message.message_id
-        database.set_channel_discussion_thread(channel_message_id, thread_message_id)
+        discussion_chat = message.chat
+        database.set_channel_discussion_thread(
+            channel_message_id,
+            discussion_chat.id,
+            discussion_chat.username,
+            thread_message_id,
+        )
 
         listing = database.get_listing_by_channel_message_id(channel_message_id)
         if listing:

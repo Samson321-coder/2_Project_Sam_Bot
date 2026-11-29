@@ -185,6 +185,8 @@ def init_db():
     execute_query('''
     CREATE TABLE IF NOT EXISTS channel_discussion_threads (
         channel_message_id BIGINT PRIMARY KEY,
+        discussion_chat_id BIGINT,
+        discussion_username TEXT,
         thread_message_id BIGINT NOT NULL
     )
     ''', commit=True)
@@ -202,6 +204,8 @@ def init_db():
         execute_query("ALTER TABLE listings ADD COLUMN IF NOT EXISTS channel_message_id BIGINT", commit=True)
         # Alerts migration
         execute_query("ALTER TABLE alerts ADD COLUMN IF NOT EXISTS description TEXT", commit=True)
+        execute_query("ALTER TABLE channel_discussion_threads ADD COLUMN IF NOT EXISTS discussion_chat_id BIGINT", commit=True)
+        execute_query("ALTER TABLE channel_discussion_threads ADD COLUMN IF NOT EXISTS discussion_username TEXT", commit=True)
     else:
         # SQLite migration
         conn = _sqlite_connect()
@@ -230,6 +234,12 @@ def init_db():
             alert_columns = [col[1] for col in cursor.fetchall()]
             if 'description' not in alert_columns:
                 cursor.execute("ALTER TABLE alerts ADD COLUMN description TEXT")
+            cursor.execute("PRAGMA table_info(channel_discussion_threads)")
+            discussion_columns = [col[1] for col in cursor.fetchall()]
+            if 'discussion_chat_id' not in discussion_columns:
+                cursor.execute("ALTER TABLE channel_discussion_threads ADD COLUMN discussion_chat_id BIGINT")
+            if 'discussion_username' not in discussion_columns:
+                cursor.execute("ALTER TABLE channel_discussion_threads ADD COLUMN discussion_username TEXT")
             conn.commit()
         finally:
             conn.close()
@@ -559,25 +569,31 @@ def get_listing_by_channel_message_id(message_id):
         fetchone=True,
     )
 
-def set_channel_discussion_thread(channel_message_id, thread_message_id):
+def set_channel_discussion_thread(
+    channel_message_id, discussion_chat_id, discussion_username, thread_message_id
+):
     """Persist the linked discussion group's thread root for a channel post."""
     execute_query(
-        '''INSERT INTO channel_discussion_threads (channel_message_id, thread_message_id)
-           VALUES (%s, %s)
+        '''INSERT INTO channel_discussion_threads
+           (channel_message_id, discussion_chat_id, discussion_username, thread_message_id)
+           VALUES (%s, %s, %s, %s)
            ON CONFLICT (channel_message_id)
-           DO UPDATE SET thread_message_id = EXCLUDED.thread_message_id''',
-        (channel_message_id, thread_message_id),
+           DO UPDATE SET discussion_chat_id = EXCLUDED.discussion_chat_id,
+                         discussion_username = EXCLUDED.discussion_username,
+                         thread_message_id = EXCLUDED.thread_message_id''',
+        (channel_message_id, discussion_chat_id, discussion_username, thread_message_id),
         commit=True,
     )
 
 def get_channel_discussion_thread(channel_message_id):
-    """Return the linked discussion group's thread root for a channel post."""
+    """Return the linked discussion chat and thread root for a channel post."""
     result = execute_query(
-        'SELECT thread_message_id FROM channel_discussion_threads WHERE channel_message_id = %s',
+        '''SELECT discussion_chat_id, discussion_username, thread_message_id
+           FROM channel_discussion_threads WHERE channel_message_id = %s''',
         (channel_message_id,),
         fetchone=True,
     )
-    return result[0] if result else None
+    return result
 
 def get_all_users():
     return execute_query('SELECT telegram_id, username, role FROM users', fetchall=True)
