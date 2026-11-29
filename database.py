@@ -573,17 +573,27 @@ def set_channel_discussion_thread(
     channel_message_id, discussion_chat_id, discussion_username, thread_message_id
 ):
     """Persist the linked discussion group's thread root for a channel post."""
-    execute_query(
-        '''INSERT INTO channel_discussion_threads
-           (channel_message_id, discussion_chat_id, discussion_username, thread_message_id)
-           VALUES (%s, %s, %s, %s)
-           ON CONFLICT (channel_message_id)
-           DO UPDATE SET discussion_chat_id = EXCLUDED.discussion_chat_id,
-                         discussion_username = EXCLUDED.discussion_username,
-                         thread_message_id = EXCLUDED.thread_message_id''',
-        (channel_message_id, discussion_chat_id, discussion_username, thread_message_id),
-        commit=True,
-    )
+    is_postgres = use_postgres()
+    if is_postgres:
+        execute_query(
+            '''INSERT INTO channel_discussion_threads
+               (channel_message_id, discussion_chat_id, discussion_username, thread_message_id)
+               VALUES (%s, %s, %s, %s)
+               ON CONFLICT (channel_message_id)
+               DO UPDATE SET discussion_chat_id = EXCLUDED.discussion_chat_id,
+                             discussion_username = EXCLUDED.discussion_username,
+                             thread_message_id = EXCLUDED.thread_message_id''',
+            (channel_message_id, discussion_chat_id, discussion_username, thread_message_id),
+            commit=True,
+        )
+    else:
+        execute_query(
+            '''INSERT OR REPLACE INTO channel_discussion_threads
+               (channel_message_id, discussion_chat_id, discussion_username, thread_message_id)
+               VALUES (%s, %s, %s, %s)''',
+            (channel_message_id, discussion_chat_id, discussion_username, thread_message_id),
+            commit=True,
+        )
 
 def get_channel_discussion_thread(channel_message_id):
     """Return the linked discussion chat and thread root for a channel post."""

@@ -1690,9 +1690,8 @@ async def post_listing_to_channel(context, listing, listing_type_val, property_p
             if listing_id is not None:
                 database.set_channel_message_id(listing_id, channel_message_id)
 
-        await _add_channel_comments_button(
-            context, channel_id, channel_message_id, channel_reply_markup
-        )
+        # The "💬 Comments" button is added later by handle_channel_discussion_forward()
+        # once Telegram auto-forwards the post to the linked discussion group.
 
         if listing_id is not None:
             if not already_notified:
@@ -1752,9 +1751,8 @@ async def post_looking_for_listing_to_channel(context, listing, property_purpose
             channel_message_id = sent_msg.message_id
             database.set_channel_message_id(listing_id, channel_message_id)
 
-        await _add_channel_comments_button(
-            context, channel_id, channel_message_id, reply_markup
-        )
+        # The "💬 Comments" button is added later by handle_channel_discussion_forward()
+        # once Telegram auto-forwards the post to the linked discussion group.
         if not already_notified:
             database.mark_listing_channel_notified(listing_id)
     except Exception:
@@ -1876,6 +1874,17 @@ async def send_listing_page(update: Update, context: ContextTypes.DEFAULT_TYPE, 
             keyboard.append([InlineKeyboardButton(strings.OWNER_RENEW_BTN, callback_data=f"renew_{item[0]}")])
         elif item[8] != 'rented':
             keyboard.append([InlineKeyboardButton(strings.OWNER_UNLIST_BTN, callback_data=f"unlist_{item[0]}")])
+
+    # Add "💬 Comments" button linking to the channel discussion thread
+    if not for_owner and CHANNEL_ID:
+        channel_msg_id = database.get_channel_message_id(listing_id)
+        if channel_msg_id:
+            try:
+                post_url = await _build_channel_post_url(context, CHANNEL_ID, channel_msg_id)
+                keyboard.append([InlineKeyboardButton(strings.CHANNEL_COMMENTS_BTN, url=post_url)])
+            except Exception as e:
+                logger.warning(f"Failed to build comments URL for listing {listing_id}: {e}")
+
     reply_markup = InlineKeyboardMarkup(keyboard) if keyboard else None
     photo_ids = [p.strip() for p in item[5].split(",") if p and p.strip()] if item[5] else []
 
